@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}错误 - 图片画廊{% endblock %}
+{% block content %}
+<div class="error-page">
+    <h2>出错了</h2>
+    <p>{{ message }}</p>
+    <a href="{{ url_for('gallery.index') }}" class="btn">返回首页</a>
+</div>
+{% endblock %}

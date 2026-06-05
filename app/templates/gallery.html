@@ -1,0 +1,312 @@
+{% extends "base.html" %}
+{% block title %}{{ session.get('username', '') }} - 图片画廊{% endblock %}
+
+{% block content %}
+<div id="context-menu" class="context-menu hidden">
+    <div class="context-menu-item" id="ctx-create-folder">📁 创建子文件夹</div>
+    <div class="context-menu-item" id="ctx-upload">📤 上传文件</div>
+</div>
+<input type="file" id="file-input" multiple accept="image/*,video/*" style="display:none">
+<div id="upload-toast" class="upload-toast hidden"></div>
+<div class="gallery-split">
+    <div class="panel-left" id="folder-tree">
+        <div class="panel-header">文件目录</div>
+        <div class="tree-root" id="tree-content">
+            <div class="tree-loading">加载中...</div>
+        </div>
+    </div>
+    <div class="panel-right" id="content-panel">
+        <div class="panel-header" id="content-header">请选择文件夹</div>
+        <div id="content-body">
+            <div class="empty">点击左侧文件夹查看内容</div>
+        </div>
+        <div class="pagination hidden" id="pagination"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+    var menu = document.getElementById('context-menu');
+    var createBtn = document.getElementById('ctx-create-folder');
+    var treeContent = document.getElementById('tree-content');
+    var contentHeader = document.getElementById('content-header');
+    var contentBody = document.getElementById('content-body');
+    var pagination = document.getElementById('pagination');
+    var currentFolderPath = '';
+    var ctxFolderPath = '';
+
+    // 递归渲染文件夹树
+    function renderTree(nodes, parentPath) {
+        var ul = document.createElement('ul');
+        ul.className = 'tree-list';
+        for (var i = 0; i < nodes.length; i++) {
+            var node = nodes[i];
+            var fullPath = parentPath ? parentPath + '/' + node.name : node.name;
+            var li = document.createElement('li');
+            li.className = 'tree-item';
+            var row = document.createElement('div');
+            row.className = 'tree-row';
+            row.dataset.path = fullPath;
+
+            if (node.children && node.children.length > 0) {
+                var toggle = document.createElement('span');
+                toggle.className = 'tree-toggle';
+                toggle.textContent = '▶';
+                toggle.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    var parent = this.closest('.tree-item');
+                    var sub = parent.querySelector('.tree-children');
+                    if (sub) {
+                        var hidden = sub.classList.toggle('hidden');
+                        this.textContent = hidden ? '▶' : '▼';
+                    }
+                });
+                row.appendChild(toggle);
+            } else {
+                var spacer = document.createElement('span');
+                spacer.className = 'tree-toggle';
+                spacer.textContent = '　';
+                row.appendChild(spacer);
+            }
+
+            var icon = document.createElement('span');
+            icon.className = 'tree-icon';
+            icon.textContent = '📁';
+            row.appendChild(icon);
+
+            var name = document.createElement('span');
+            name.className = 'tree-name';
+            name.textContent = node.name;
+            row.appendChild(name);
+
+            row.addEventListener('click', function() {
+                var path = this.dataset.path;
+                document.querySelectorAll('.tree-row.active').forEach(function(el) { el.classList.remove('active'); });
+                this.classList.add('active');
+                loadContent(path);
+            });
+
+            row.addEventListener('contextmenu', function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                ctxFolderPath = this.dataset.path;
+                menu.style.left = e.pageX + 'px';
+                menu.style.top = e.pageY + 'px';
+                menu.classList.remove('hidden');
+            });
+
+            li.appendChild(row);
+
+            if (node.children && node.children.length > 0) {
+                var childDiv = document.createElement('div');
+                childDiv.className = 'tree-children hidden';
+                childDiv.appendChild(renderTree(node.children, fullPath));
+                li.appendChild(childDiv);
+            }
+            ul.appendChild(li);
+        }
+        return ul;
+    }
+
+    // 加载文件夹树
+    function loadTree() {
+        fetch('{{ url_for("gallery.api_tree") }}')
+            .then(function(r) { return r.json(); })
+            .then(function(tree) {
+                treeContent.innerHTML = '';
+                if (tree.length === 0) {
+                    treeContent.innerHTML = '<div class="tree-empty">暂无文件夹，右键此处创建</div>';
+                    return;
+                }
+                treeContent.appendChild(renderTree(tree, ''));
+            });
+    }
+
+    // 加载右侧内容
+    function loadContent(path, page) {
+        var url = '{{ url_for("gallery.api_content") }}?path=' + encodeURIComponent(path || '');
+        if (page) url += '&page=' + page;
+        fetch(url)
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                currentFolderPath = data.current_path;
+                contentHeader.textContent = data.current_path || '{{ session.get("username", "") }}';
+                contentBody.innerHTML = '';
+
+                if (data.dirs.length === 0 && data.files.length === 0) {
+                    contentBody.innerHTML = '<div class="empty">此文件夹为空</div>';
+                    pagination.classList.add('hidden');
+                    return;
+                }
+
+                if (data.dirs.length > 0) {
+                    var h = document.createElement('h3');
+                    h.textContent = '子文件夹';
+                    contentBody.appendChild(h);
+                    var grid = document.createElement('div');
+                    grid.className = 'grid folders';
+                    for (var i = 0; i < data.dirs.length; i++) {
+                        var d = data.dirs[i];
+                        var a = document.createElement('a');
+                        a.href = 'javascript:void(0)';
+                        a.className = 'card folder-card';
+                        a.innerHTML = '<div class="card-icon">📁</div><div class="card-name">' + d + '</div>';
+                        a.dataset.path = data.current_path ? data.current_path + '/' + d : d;
+                        a.addEventListener('click', function() {
+                            var p = this.dataset.path;
+                            loadContent(p);
+                            expandTreeTo(p);
+                        });
+                        grid.appendChild(a);
+                    }
+                    contentBody.appendChild(grid);
+                }
+
+                if (data.files.length > 0) {
+                    var h2 = document.createElement('h3');
+                    h2.textContent = '媒体文件';
+                    contentBody.appendChild(h2);
+                    var mgrid = document.createElement('div');
+                    mgrid.className = 'grid media-grid';
+                    for (var j = 0; j < data.files.length; j++) {
+                        var f = data.files[j];
+                        var card = document.createElement('div');
+                        card.className = 'card media-card';
+                        card.dataset.type = f.type;
+                        card.dataset.src = f.url;
+                        card.dataset.index = j;
+                        if (f.type === 'image') {
+                            card.innerHTML = '<img src="' + f.url + '" alt="' + f.name + '" loading="lazy"><div class="card-name">' + f.name + '</div>';
+                        } else {
+                            card.innerHTML = '<div class="video-thumb"><span class="play-icon">▶</span><video src="' + f.url + '" preload="metadata"></video></div><div class="card-name">' + f.name + '</div>';
+                        }
+                        mgrid.appendChild(card);
+                    }
+                    contentBody.appendChild(mgrid);
+                }
+
+                pagination.classList.add('hidden');
+            });
+    }
+
+    // 展开树到指定路径
+    function expandTreeTo(path) {
+        var parts = path.split('/');
+        var current = '';
+        for (var i = 0; i < parts.length; i++) {
+            current = current ? current + '/' + parts[i] : parts[i];
+            var row = document.querySelector('.tree-row[data-path="' + current + '"]');
+            if (row) {
+                var parent = row.closest('.tree-item');
+                var sub = parent.querySelector('.tree-children');
+                var toggle = row.querySelector('.tree-toggle');
+                if (sub && sub.classList.contains('hidden')) {
+                    sub.classList.remove('hidden');
+                    if (toggle) toggle.textContent = '▼';
+                }
+            }
+        }
+    }
+
+    // 右键菜单 - 创建文件夹
+    createBtn.addEventListener('click', function() {
+        menu.classList.add('hidden');
+        var name = prompt('请输入文件夹名称');
+        if (!name || !name.trim()) return;
+        name = name.trim();
+        if (name.indexOf('/') !== -1 || name.indexOf('\\') !== -1) {
+            alert('文件夹名称不能包含 / 或 \\');
+            return;
+        }
+        var formData = new FormData();
+        formData.append('current_path', ctxFolderPath);
+        formData.append('folder_name', name);
+        fetch('{{ url_for("gallery.create_folder") }}', {
+            method: 'POST',
+            body: formData
+        }).then(function(r) { return r.json(); })
+          .then(function(result) {
+            if (result.ok) {
+                loadTree();
+                if (currentFolderPath === ctxFolderPath || currentFolderPath.startsWith(ctxFolderPath + '/')) {
+                    loadContent(currentFolderPath);
+                }
+            } else {
+                alert(result.msg);
+            }
+        });
+    });
+
+    // 上传文件
+    var fileInput = document.getElementById('file-input');
+    var uploadToast = document.getElementById('upload-toast');
+    var uploadBtn = document.getElementById('ctx-upload');
+
+    uploadBtn.addEventListener('click', function() {
+        menu.classList.add('hidden');
+        fileInput.value = '';
+        fileInput.click();
+    });
+
+    fileInput.addEventListener('change', function() {
+        var files = fileInput.files;
+        if (!files || files.length === 0) return;
+        var total = files.length;
+        var done = 0;
+        uploadToast.textContent = '上传中 0/' + total + '...';
+        uploadToast.classList.remove('hidden');
+
+        for (var i = 0; i < files.length; i++) {
+            (function(file) {
+                var fd = new FormData();
+                fd.append('current_path', ctxFolderPath);
+                fd.append('file', file);
+                fetch('{{ url_for("gallery.upload_file") }}', {
+                    method: 'POST',
+                    body: fd
+                }).then(function(r) { return r.json(); })
+                  .then(function(result) {
+                    done++;
+                    uploadToast.textContent = '上传中 ' + done + '/' + total + '...';
+                    if (done === total) {
+                        uploadToast.textContent = '上传完成 ✓';
+                        setTimeout(function() { uploadToast.classList.add('hidden'); }, 2000);
+                        loadTree();
+                        loadContent(currentFolderPath);
+                    }
+                  }).catch(function() {
+                    done++;
+                    if (done === total) {
+                        uploadToast.textContent = '部分文件上传失败';
+                        setTimeout(function() { uploadToast.classList.add('hidden'); }, 3000);
+                        loadTree();
+                        loadContent(currentFolderPath);
+                    }
+                  });
+            })(files[i]);
+        }
+    });
+
+    // 点击空白关闭菜单
+    document.addEventListener('click', function() {
+        menu.classList.add('hidden');
+    });
+
+    // 点击根目录加载内容
+    treeContent.addEventListener('contextmenu', function(e) {
+        if (e.target.closest('.tree-row')) return;
+        e.preventDefault();
+        ctxFolderPath = '';
+        menu.style.left = e.pageX + 'px';
+        menu.style.top = e.pageY + 'px';
+        menu.classList.remove('hidden');
+    });
+
+    // 初始化
+    loadTree();
+    loadContent('');
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}查看 - {{ current_path }} - 图片画廊{% endblock %}
+
+{% block content %}
+<div class="viewer-header">
+    <h2>{{ current_path }} ({{ total }} 个文件)</h2>
+    <a href="{{ url_for('gallery.browse', subpath=current_path) }}" class="btn">返回目录</a>
+</div>
+
+<div class="grid media-grid">
+    {% for f in files %}
+    <div class="card media-card" data-index="{{ loop.index0 }}" data-type="{{ f.type }}"
+         data-src="{{ url_for('media.serve_media', filepath=(current_path + '/' + f.name) if current_path else f.name) }}">
+        {% if f.type == 'image' %}
+        <img src="{{ url_for('media.serve_media', filepath=(current_path + '/' + f.name) if current_path else f.name) }}" alt="{{ f.name }}" loading="lazy">
+        {% else %}
+        <div class="video-thumb">
+            <span class="play-icon">▶</span>
+            <video src="{{ url_for('media.serve_media', filepath=(current_path + '/' + f.name) if current_path else f.name) }}" preload="metadata"></video>
+        </div>
+        {% endif %}
+        <div class="card-name">{{ f.name }}</div>
+    </div>
+    {% endfor %}
+</div>
+
+{% if total_pages > 1 %}
+<div class="pagination">
+    {% if page > 1 %}
+    <a href="?page={{ page - 1 }}" class="btn">上一页</a>
+    {% endif %}
+    <span class="page-info">{{ page }} / {{ total_pages }}</span>
+    {% if page < total_pages %}
+    <a href="?page={{ page + 1 }}" class="btn">下一页</a>
+    {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+    window.__mediaItems = [];
+    {% for f in files %}
+    window.__mediaItems.push({
+        type: '{{ f.type }}',
+        src: '{{ url_for("media.serve_media", filepath=(current_path + "/" + f.name) if current_path else f.name) }}',
+        name: '{{ f.name }}'
+    });
+    {% endfor %}
+</script>
+{% endblock %}
